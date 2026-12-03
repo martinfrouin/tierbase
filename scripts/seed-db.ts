@@ -1,6 +1,7 @@
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { gunzipSync } from "node:zlib";
+import { createHash } from "node:crypto";
+import { gunzipSync, gzipSync } from "node:zlib";
 import postgres from "postgres";
 import { cleanDescription } from "./lib/description.ts";
 import { deriveGenres, type IgdbTags } from "./lib/game-genres.ts";
@@ -177,9 +178,39 @@ const threadRows: {
 }[] = [];
 const mentionRows: { comment_id: string; title_id: number; thread_id: string; author: string; score: number; body: string }[] = [];
 
+// Matching every comment is most of the seed's time: each thread's matches are kept until the thread file or the
+// alias tables change. Every comment is matched, so filters below can change without invalidating anything.
+interface MatchCache {
+  version: string;
+  files: Record<string, { mtimeMs: number; size: number; matches: Record<string, number[]> }>;
+}
+const MATCH_CACHE = join(ROOT, "data/cache/matches.json.gz");
+const matchVersion = createHash("sha256")
+  .update(readFileSync(join(ROOT, "scripts/lib/matcher.ts")))
+  .update(matchers.reading.fingerprint())
+  .update(matchers.games.fingerprint())
+  .digest("hex");
+const previousMatches: MatchCache = existsSync(MATCH_CACHE) ? JSON.parse(gunzipSync(readFileSync(MATCH_CACHE)).toString()) : { version: "", files: {} };
+const matchCache: MatchCache = { version: matchVersion, files: {} };
+let rematched = 0;
+
 for (const file of readdirSync(join(ROOT, "data/cache/threads")).filter((f) => f.endsWith(".json.gz"))) {
-  const { post, comments }: Thread = JSON.parse(gunzipSync(readFileSync(join(ROOT, "data/cache/threads", file))).toString());
+  const path = join(ROOT, "data/cache/threads", file);
+  const { mtimeMs, size } = statSync(path);
+  const { post, comments }: Thread = JSON.parse(gunzipSync(readFileSync(path)).toString());
   const universe = universeOf(post.subreddit);
+
+  let cached = previousMatches.version === matchVersion ? previousMatches.files[file] : undefined;
+  if (cached?.mtimeMs !== mtimeMs || cached.size !== size) {
+    const matches: Record<string, number[]> = {};
+    for (const c of comments) {
+      const ids = matchers[universe].match(c.body);
+      if (ids.length) matches[c.id] = ids;
+    }
+    cached = { mtimeMs, size, matches };
+    rematched++;
+  }
+  matchCache.files[file] = cached;
   if (!isRecommendationThread(post, universe)) continue;
 
   let analyzed = 0;
@@ -187,7 +218,7 @@ for (const file of readdirSync(join(ROOT, "data/cache/threads")).filter((f) => f
     if (c.author === post.author || IGNORED_AUTHORS.has(c.author) || exclusions.comments[c.id]) continue;
     if (c.body.includes("?") && PLOT_QUESTION.test(c.body)) continue;
     analyzed++;
-    for (const titleId of matchers[universe].match(c.body)) {
+    for (const titleId of cached.matches[c.id] ?? []) {
       mentionRows.push({ comment_id: c.id, title_id: titleId, thread_id: post.id, author: c.author, score: c.score, body: c.body.slice(0, 600) });
     }
   }
@@ -202,13 +233,50 @@ for (const file of readdirSync(join(ROOT, "data/cache/threads")).filter((f) => f
   });
 }
 
+writeFileSync(MATCH_CACHE, gzipSync(JSON.stringify(matchCache)));
+
+// Rewriting 1M+ mentions took most of the seed: only the rows that changed are written, compared through a hash
+const md5 = (s: string) => createHash("md5").update(s).digest("hex");
+const mentionKey = (commentId: string, titleId: number) => `${commentId}:${titleId}`;
+const mentionHash = (m: (typeof mentionRows)[number]) => md5(`${m.thread_id}|${m.author}|${m.score}|${m.body}`);
+const threadHash = (t: (typeof threadRows)[number]) =>
+  JSON.stringify([t.subreddit, t.title, t.url, t.created_at.getTime(), t.analyzed_comments, t.universe]);
+
 // Single transaction so the site never sees a half-seeded Reddit dataset
-await sql.begin(async (tx) => {
-  // DELETE, not TRUNCATE: TRUNCATE locks the tables until commit, so every page (and the Vercel build) waited
-  // minutes for the seed. With DELETE, readers keep seeing the previous data until the new one is committed.
-  await tx`DELETE FROM reddit_baskets`;
-  await tx`DELETE FROM mentions`;
-  await tx`DELETE FROM threads`;
+const written = await sql.begin(async (tx) => {
+  const storedThreads = new Map(
+    (await tx`SELECT * FROM threads`).map((r) => [String(r.id), threadHash(r as unknown as (typeof threadRows)[number])]),
+  );
+  const changedThreads = threadRows.filter((t) => storedThreads.get(t.id) !== threadHash(t));
+  const keptThreads = new Set(threadRows.map((t) => t.id));
+  const goneThreads = [...storedThreads.keys()].filter((id) => !keptThreads.has(id));
+
+  const storedMentions = new Map(
+    (await tx`
+      SELECT comment_id, title_id, md5(thread_id || '|' || author || '|' || score || '|' || body) AS h FROM mentions
+    `).map((r) => [mentionKey(String(r.comment_id), Number(r.title_id)), String(r.h)]),
+  );
+  const newMentions = mentionRows.filter((m) => {
+    const key = mentionKey(m.comment_id, m.title_id);
+    const same = storedMentions.get(key) === mentionHash(m);
+    if (same) storedMentions.delete(key);
+    return !same;
+  });
+  // Whatever is left is stored but no longer wanted, or about to be replaced
+  const staleMentions = [...storedMentions.keys()].map((k) => k.split(":"));
+
+  await tx`
+    DELETE FROM mentions m USING unnest(${staleMentions.map(([c]) => c)}::text[], ${staleMentions.map(([, t]) => Number(t))}::int[]) AS s(c, t)
+    WHERE m.comment_id = s.c AND m.title_id = s.t
+  `;
+  if (goneThreads.length) await tx`DELETE FROM threads WHERE id IN ${tx(goneThreads)}`;
+  for (let i = 0; i < changedThreads.length; i += CHUNK) {
+    await tx`
+      INSERT INTO threads ${tx(changedThreads.slice(i, i + CHUNK))}
+      ON CONFLICT (id) DO UPDATE SET subreddit = excluded.subreddit, title = excluded.title, url = excluded.url,
+        created_at = excluded.created_at, analyzed_comments = excluded.analyzed_comments, universe = excluded.universe
+    `;
+  }
   if (mergedInto.size) {
     const from = [...mergedInto.keys()];
     const to = [...mergedInto.values()];
@@ -229,8 +297,7 @@ await sql.begin(async (tx) => {
     DELETE FROM titles WHERE universe IN ${tx(loaded)} AND id <> ALL(${catalog.map((t) => t.id)}::int[])
       AND id NOT IN (SELECT title_id FROM ratings)
   `;
-  for (let i = 0; i < threadRows.length; i += CHUNK) await tx`INSERT INTO threads ${tx(threadRows.slice(i, i + CHUNK))}`;
-  for (let i = 0; i < mentionRows.length; i += CHUNK) await tx`INSERT INTO mentions ${tx(mentionRows.slice(i, i + CHUNK))}`;
+  for (let i = 0; i < newMentions.length; i += CHUNK) await tx`INSERT INTO mentions ${tx(newMentions.slice(i, i + CHUNK))}`;
   // Ranking scores (see db/schema.sql). Each title is measured against a reference halfway (geometric mean) between the
   // most cited title of its kind and of its universe, both floored at 20 mentions so a niche can't hand out 5/5 priors:
   // a title at the reference starts at 4.5/5 (real vote averages rarely go higher, so votes can lift a title too), a single mention at ~3/5, worth half a vote per mention (3 to 25 votes).
@@ -257,18 +324,29 @@ await sql.begin(async (tx) => {
     ) r ON r.title_id = t2.id
     WHERE t.id = t2.id
   `;
-  // Weighted Reddit baskets for recommendations (see db/schema.sql)
+  // Weighted Reddit baskets for recommendations (see db/schema.sql), also only rewritten where they changed
   await tx`
-    INSERT INTO reddit_baskets (basket, title_id, w)
-    SELECT basket, title_id, 1 / sqrt(COUNT(*) OVER (PARTITION BY basket)) FROM (
+    CREATE TEMP TABLE wanted_baskets ON COMMIT DROP AS
+    SELECT basket, title_id, 1 / sqrt(COUNT(*) OVER (PARTITION BY basket)) AS w FROM (
       SELECT DISTINCT 'r:' || m.author || ':' || t.universe AS basket, m.title_id
       FROM mentions m JOIN titles t ON t.id = m.title_id
     ) d
   `;
+  await tx`
+    DELETE FROM reddit_baskets b WHERE NOT EXISTS (
+      SELECT 1 FROM wanted_baskets w WHERE w.basket = b.basket AND w.title_id = b.title_id
+    )
+  `;
+  await tx`
+    INSERT INTO reddit_baskets (basket, title_id, w) SELECT basket, title_id, w FROM wanted_baskets
+    ON CONFLICT (basket, title_id) DO UPDATE SET w = excluded.w WHERE reddit_baskets.w IS DISTINCT FROM excluded.w
+  `;
+  return { threads: changedThreads.length + goneThreads.length, mentions: newMentions.length + staleMentions.length };
 });
 
 console.log(
   `${readingCatalog.length} reading titles (${mergedInto.size} duplicates merged), ${gamesCatalog.length} games, ` +
-    `${threadRows.length} threads, ${mentionRows.length} mentions`,
+    `${threadRows.length} threads (${rematched} matched again, ${written.threads} written), ` +
+    `${mentionRows.length} mentions (${written.mentions} written)`,
 );
 await sql.end();

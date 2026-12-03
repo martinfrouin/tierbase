@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 export interface CatalogTitle {
   id: number;
   name: string;
@@ -49,6 +51,8 @@ function variants(name: string, words: WordLists): string[] {
 
 export class TitleMatcher {
   private aliases = new Map<string, Alias>();
+  // Every leading run of words of an "anywhere" alias, so the phrase scan stops as soon as no title can follow
+  private prefixes = new Set<string>();
 
   constructor(
     catalog: CatalogTitle[],
@@ -84,6 +88,13 @@ export class TitleMatcher {
         }
       }
     });
+
+    for (const [alias, { mode }] of this.aliases) {
+      if (mode !== "anywhere") continue;
+      const tokens = alias.split(" ");
+      if (tokens.length > MAX_WORDS) continue;
+      for (let len = 1; len <= tokens.length; len++) this.prefixes.add(tokens.slice(0, len).join(" "));
+    }
   }
 
   private modeFor(alias: string, rank: number, words: WordLists): Alias["mode"] {
@@ -97,6 +108,11 @@ export class TitleMatcher {
     return "anywhere";
   }
 
+  // Changes whenever an alias is added, removed or changes title or mode
+  fingerprint(): string {
+    return createHash("sha256").update(JSON.stringify([...this.aliases])).digest("hex");
+  }
+
   match(body: string): number[] {
     const found = new Set<number>();
 
@@ -108,17 +124,19 @@ export class TitleMatcher {
     const tokens = normalize(body).split(" ");
     const consumed = new Set<string>();
     for (let i = 0; i < tokens.length; ) {
-      let step = 1;
-      for (let len = Math.min(MAX_WORDS, tokens.length - i); len >= 1; len--) {
-        const alias = this.aliases.get(tokens.slice(i, i + len).join(" "));
-        if (alias?.mode === "anywhere") {
-          found.add(alias.id);
-          for (const t of tokens.slice(i, i + len)) consumed.add(t);
-          step = len;
-          break;
-        }
+      let longest = 0;
+      let id = 0;
+      let phrase = tokens[i];
+      for (let len = 1; len <= MAX_WORDS && i + len <= tokens.length && this.prefixes.has(phrase); len++) {
+        const alias = this.aliases.get(phrase);
+        if (alias?.mode === "anywhere") [longest, id] = [len, alias.id];
+        phrase += " " + tokens[i + len];
       }
-      i += step;
+      if (longest) {
+        found.add(id);
+        for (const t of tokens.slice(i, i + longest)) consumed.add(t);
+      }
+      i += longest || 1;
     }
 
     // A lone capitalized word ("Noblesse is the goat"), not one word of a Title Case phrase ("Peerless Dad")
