@@ -266,7 +266,7 @@ main {
 
 .ranking-row {
   display: grid;
-  grid-template-columns: 48px 36px 1fr 110px 100px 48px;
+  grid-template-columns: 48px 36px 1fr 110px 130px 48px;
   gap: 12px;
   align-items: center;
   padding: 10px 12px;

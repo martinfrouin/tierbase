@@ -37,8 +37,9 @@ export interface RankedTitle extends TitleCard {
   rank: number;
   mentions: number;
   votes: number;
-  // Site visitors' median vote
-  medianTier: Tier | null;
+  // Site visitors' average vote on the S..D scale (5-1), and that average rounded to a tier
+  avgVote: number | null;
+  avgTier: Tier | null;
   score: number;
 }
 
@@ -102,17 +103,14 @@ function toRanked(row: Record<string, unknown>): RankedTitle {
     rank: Number(row.rank ?? 0),
     mentions: Number(row.mention_count),
     votes,
-    medianTier: row.median_vote == null ? null : TIERS[5 - Number(row.median_vote)],
+    avgVote: votes ? Number(row.vote_total) / votes : null,
+    avgTier: votes ? TIERS[5 - Math.round(Number(row.vote_total) / votes)] : null,
     score: Number(row.score),
   };
 }
 
-const MEDIAN_VOTE = sql`(
-  SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY CASE tier WHEN 'S' THEN 5 WHEN 'A' THEN 4 WHEN 'B' THEN 3 WHEN 'C' THEN 2 ELSE 1 END)
-  FROM ratings r WHERE r.title_id = t.id AND r.tier IS NOT NULL
-) AS median_vote`;
 const RANKED_COLUMNS = sql`t.id, t.slug, t.name, t.kind, t.cover, t.universe, t.year, t.genres,
-  t.mention_count, t.votes, t.score, ${MEDIAN_VOTE}`;
+  t.mention_count, t.votes, t.vote_total, t.score`;
 // Cited on Reddit or voted on (matches the titles_ranked_order index)
 const RANKED = sql`(t.mention_count > 0 OR t.votes > 0)`;
 // Titles voted on TierBase come before all the others, then the score shown out of 100, then Reddit mentions break ties
@@ -211,7 +209,7 @@ export async function getTitle(slug: string, universe: Universe = "reading"): Pr
 
   // Rank: how many titles of the universe rank ahead, plus one (titles with no mention and no vote are unranked)
   const [row] = await sql`
-    SELECT t.*, ${MEDIAN_VOTE}, CASE WHEN ${RANKED} THEN 1 + (
+    SELECT t.*, CASE WHEN ${RANKED} THEN 1 + (
       SELECT COUNT(*) FROM titles o
       WHERE (o.mention_count > 0 OR o.votes > 0) AND o.universe = t.universe AND (${rankKey(sql`o`)}) > (${rankKey()})
     ) ELSE 0 END::int AS rank
