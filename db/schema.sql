@@ -95,8 +95,11 @@ ALTER TABLE titles ADD COLUMN IF NOT EXISTS vote_total INTEGER NOT NULL DEFAULT 
 ALTER TABLE titles ADD COLUMN IF NOT EXISTS prior DOUBLE PRECISION NOT NULL DEFAULT 3;
 ALTER TABLE titles ADD COLUMN IF NOT EXISTS prior_weight DOUBLE PRECISION NOT NULL DEFAULT 3;
 ALTER TABLE titles ADD COLUMN IF NOT EXISTS score DOUBLE PRECISION NOT NULL DEFAULT 3;
--- Ranked titles: cited on Reddit or voted on
-CREATE INDEX IF NOT EXISTS titles_ranked_score ON titles (universe, score DESC) WHERE mention_count > 0 OR votes > 0;
+-- Ranked titles (cited on Reddit or voted on) in ranking order: voted ones first, then score out of 100, then mentions
+DROP INDEX IF EXISTS titles_ranked_score;
+CREATE INDEX IF NOT EXISTS titles_ranked_order
+  ON titles (universe, (votes > 0) DESC, floor((score - 1) / 4 * 100 + 0.5) DESC, mention_count DESC)
+  WHERE mention_count > 0 OR votes > 0;
 
 CREATE OR REPLACE FUNCTION refresh_title_votes(tid INTEGER) RETURNS void LANGUAGE sql AS $$
   UPDATE titles t SET votes = v.votes, vote_total = v.total,

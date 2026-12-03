@@ -113,8 +113,12 @@ const MEDIAN_VOTE = sql`(
 ) AS median_vote`;
 const RANKED_COLUMNS = sql`t.id, t.slug, t.name, t.kind, t.cover, t.universe, t.year, t.genres,
   t.mention_count, t.votes, t.score, ${MEDIAN_VOTE}`;
-// Cited on Reddit or voted on (matches the titles_ranked_score index)
+// Cited on Reddit or voted on (matches the titles_ranked_order index)
 const RANKED = sql`(t.mention_count > 0 OR t.votes > 0)`;
+// Titles voted on TierBase come before all the others, then the score shown out of 100, then Reddit mentions break ties
+// (matches the titles_ranked_order index)
+const rankKey = (alias = sql`t`) => sql`(${alias}.votes > 0), floor((${alias}.score - 1) / 4 * 100 + 0.5), ${alias}.mention_count`;
+const RANK_ORDER = sql`t.votes > 0 DESC, floor((t.score - 1) / 4 * 100 + 0.5) DESC, t.mention_count DESC`;
 
 // A kind (manhwa…) or a genre (Roguelite…), the same narrowing as the ranking chips
 export interface TitleFilter {
@@ -165,12 +169,12 @@ async function queryRankingPage({
   const pattern = query ? `%${query.replace(/[\\%_]/g, (c) => `\\${c}`)}%` : null;
   const rows = await sql`
     SELECT *, COUNT(*) OVER ()::int AS total FROM (
-      SELECT ${RANKED_COLUMNS}, rank() OVER (ORDER BY t.score DESC)::int AS rank
+      SELECT ${RANKED_COLUMNS}, rank() OVER (ORDER BY ${RANK_ORDER})::int AS rank
       FROM titles t
       WHERE ${RANKED} AND t.universe = ${universe} AND ${matches({ kind, genre })}
     ) ranked
     WHERE ${pattern}::text IS NULL OR name ILIKE ${pattern}
-    ORDER BY score DESC, mention_count DESC, id
+    ORDER BY rank, id
     LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}
   `;
   return { titles: rows.map(toRanked), total: rows.length ? Number(rows[0].total) : 0 };
@@ -186,7 +190,7 @@ export async function getTopTitles(
   const rows = await sql`
     SELECT ${RANKED_COLUMNS} FROM titles t
     WHERE ${RANKED} AND t.universe = ${universe} AND t.id <> ALL(${exclude}::int[]) AND ${matches(only)}
-    ORDER BY t.score DESC, t.mention_count DESC, t.id
+    ORDER BY ${RANK_ORDER}, t.id
     LIMIT ${limit}
   `;
   return rows.map(toRanked);
@@ -205,11 +209,11 @@ export async function getTitle(slug: string, universe: Universe = "reading"): Pr
   cacheLife("hours");
   cacheTag(RATINGS_TAG);
 
-  // Rank: how many titles of the universe score higher, plus one (titles with no mention and no vote are unranked)
+  // Rank: how many titles of the universe rank ahead, plus one (titles with no mention and no vote are unranked)
   const [row] = await sql`
     SELECT t.*, ${MEDIAN_VOTE}, CASE WHEN ${RANKED} THEN 1 + (
       SELECT COUNT(*) FROM titles o
-      WHERE (o.mention_count > 0 OR o.votes > 0) AND o.universe = t.universe AND o.score > t.score
+      WHERE (o.mention_count > 0 OR o.votes > 0) AND o.universe = t.universe AND (${rankKey(sql`o`)}) > (${rankKey()})
     ) ELSE 0 END::int AS rank
     FROM titles t WHERE t.slug = ${slug} AND t.universe = ${universe}
   `;
