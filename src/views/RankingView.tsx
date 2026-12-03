@@ -94,12 +94,12 @@ async function RankingList({ universe, searchParams }: { universe: Universe; sea
               </span>
               <span className="ranking-meta muted">{t.mentions}</span>
               <span className="ranking-meta muted">
-                {t.avgTier && t.avgVote ? (
+                {t.avgTier ? (
                   <>
                     <span className="tier-badge" style={{ background: `var(--tier-${t.avgTier.toLowerCase()})` }}>
                       {t.avgTier}
                     </span>{" "}
-                    {t.avgVote.toFixed(1)} ({t.votes})
+                    ({t.votes})
                   </>
                 ) : (
                   "—"

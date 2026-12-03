@@ -37,8 +37,7 @@ export interface RankedTitle extends TitleCard {
   rank: number;
   mentions: number;
   votes: number;
-  // Site visitors' average vote on the S..D scale (5-1), and that average rounded to a tier
-  avgVote: number | null;
+  // Site visitors' average vote, rounded to a tier
   avgTier: Tier | null;
   score: number;
 }
@@ -103,7 +102,6 @@ function toRanked(row: Record<string, unknown>): RankedTitle {
     rank: Number(row.rank ?? 0),
     mentions: Number(row.mention_count),
     votes,
-    avgVote: votes ? Number(row.vote_total) / votes : null,
     avgTier: votes ? TIERS[5 - Math.round(Number(row.vote_total) / votes)] : null,
     score: Number(row.score),
   };
