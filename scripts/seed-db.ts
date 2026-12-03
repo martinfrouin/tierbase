@@ -298,21 +298,21 @@ const written = await sql.begin(async (tx) => {
       AND id NOT IN (SELECT title_id FROM ratings)
   `;
   for (let i = 0; i < newMentions.length; i += CHUNK) await tx`INSERT INTO mentions ${tx(newMentions.slice(i, i + CHUNK))}`;
-  // Ranking scores (see db/schema.sql). Each title is measured against a reference halfway (geometric mean) between the
-  // most cited title of its kind and of its universe, both floored at 20 mentions so a niche can't hand out 5/5 priors:
-  // a title at the reference starts at 4.5/5 (real vote averages rarely go higher, so votes can lift a title too), a single mention at ~3/5, worth half a vote per mention (3 to 25 votes).
+  // Ranking scores (see db/schema.sql), a Bayesian average like IMDb's or BoardGameGeek's: every title starts with 10
+  // neutral votes (B), so a handful of votes can't carry it, and Reddit mentions count as A+ (4.5) votes. A title as cited
+  // as the reference, halfway (geometric mean) between the most cited title of its kind and of its universe, both floored
+  // at 20 mentions, is worth 80 votes; scaling by kind keeps manhua and manga level with the far more discussed manhwa.
   await tx`
     WITH m AS (SELECT title_id, COUNT(*)::int AS n FROM mentions GROUP BY title_id),
     base AS (SELECT t.id, t.universe, t.kind, COALESCE(m.n, 0) AS n FROM titles t LEFT JOIN m ON m.title_id = t.id),
     tops AS (
       SELECT universe, kind, GREATEST(20, MAX(n)) AS kind_top, GREATEST(20, MAX(MAX(n)) OVER (PARTITION BY universe)) AS universe_top
       FROM base GROUP BY universe, kind
-    )
-    UPDATE titles t SET mention_count = b.n,
-      prior = 3 + 1.5 * LEAST(1, ln(1 + b.n) / ln(1 + sqrt(tops.kind_top * tops.universe_top))),
-      prior_weight = LEAST(25, GREATEST(3, b.n / 2.0))
-    FROM base b JOIN tops USING (universe, kind)
-    WHERE t.id = b.id
+    ),
+    reddit AS (SELECT b.id, b.n, 80 * b.n / sqrt(tops.kind_top * tops.universe_top) AS votes FROM base b JOIN tops USING (universe, kind))
+    UPDATE titles t SET mention_count = r.n, prior = (10 * 3 + r.votes * 4.5) / (10 + r.votes), prior_weight = 10 + r.votes
+    FROM reddit r
+    WHERE t.id = r.id
   `;
   await tx`
     UPDATE titles t SET votes = COALESCE(r.votes, 0), vote_total = COALESCE(r.total, 0),
