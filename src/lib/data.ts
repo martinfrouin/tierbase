@@ -37,8 +37,8 @@ export interface RankedTitle extends TitleCard {
   rank: number;
   mentions: number;
   votes: number;
-  // Site visitors' average vote, rounded to a tier
-  avgTier: Tier | null;
+  // Site visitors' median vote
+  medianTier: Tier | null;
   score: number;
 }
 
@@ -102,13 +102,17 @@ function toRanked(row: Record<string, unknown>): RankedTitle {
     rank: Number(row.rank ?? 0),
     mentions: Number(row.mention_count),
     votes,
-    avgTier: votes ? TIERS[5 - Math.round(Number(row.vote_total) / votes)] : null,
+    medianTier: row.median_vote == null ? null : TIERS[5 - Number(row.median_vote)],
     score: Number(row.score),
   };
 }
 
+const MEDIAN_VOTE = sql`(
+  SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY CASE tier WHEN 'S' THEN 5 WHEN 'A' THEN 4 WHEN 'B' THEN 3 WHEN 'C' THEN 2 ELSE 1 END)
+  FROM ratings r WHERE r.title_id = t.id AND r.tier IS NOT NULL
+) AS median_vote`;
 const RANKED_COLUMNS = sql`t.id, t.slug, t.name, t.kind, t.cover, t.universe, t.year, t.genres,
-  t.mention_count, t.votes, t.vote_total, t.score`;
+  t.mention_count, t.votes, t.score, ${MEDIAN_VOTE}`;
 // Cited on Reddit or voted on (matches the titles_ranked_score index)
 const RANKED = sql`(t.mention_count > 0 OR t.votes > 0)`;
 
@@ -203,7 +207,7 @@ export async function getTitle(slug: string, universe: Universe = "reading"): Pr
 
   // Rank: how many titles of the universe score higher, plus one (titles with no mention and no vote are unranked)
   const [row] = await sql`
-    SELECT t.*, CASE WHEN ${RANKED} THEN 1 + (
+    SELECT t.*, ${MEDIAN_VOTE}, CASE WHEN ${RANKED} THEN 1 + (
       SELECT COUNT(*) FROM titles o
       WHERE (o.mention_count > 0 OR o.votes > 0) AND o.universe = t.universe AND o.score > t.score
     ) ELSE 0 END::int AS rank

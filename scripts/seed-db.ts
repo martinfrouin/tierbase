@@ -233,7 +233,7 @@ await sql.begin(async (tx) => {
   for (let i = 0; i < mentionRows.length; i += CHUNK) await tx`INSERT INTO mentions ${tx(mentionRows.slice(i, i + CHUNK))}`;
   // Ranking scores (see db/schema.sql). Each title is measured against a reference halfway (geometric mean) between the
   // most cited title of its kind and of its universe, both floored at 20 mentions so a niche can't hand out 5/5 priors:
-  // a title at the reference starts at 5/5, a single mention at ~3/5, worth half a vote per mention (3 to 25 votes).
+  // a title at the reference starts at 4.5/5 (real vote averages rarely go higher, so votes can lift a title too), a single mention at ~3/5, worth half a vote per mention (3 to 25 votes).
   await tx`
     WITH m AS (SELECT title_id, COUNT(*)::int AS n FROM mentions GROUP BY title_id),
     base AS (SELECT t.id, t.universe, t.kind, COALESCE(m.n, 0) AS n FROM titles t LEFT JOIN m ON m.title_id = t.id),
@@ -242,7 +242,7 @@ await sql.begin(async (tx) => {
       FROM base GROUP BY universe, kind
     )
     UPDATE titles t SET mention_count = b.n,
-      prior = 3 + 2 * LEAST(1, ln(1 + b.n) / ln(1 + sqrt(tops.kind_top * tops.universe_top))),
+      prior = 3 + 1.5 * LEAST(1, ln(1 + b.n) / ln(1 + sqrt(tops.kind_top * tops.universe_top))),
       prior_weight = LEAST(25, GREATEST(3, b.n / 2.0))
     FROM base b JOIN tops USING (universe, kind)
     WHERE t.id = b.id
