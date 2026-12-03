@@ -350,3 +350,12 @@ console.log(
     `${mentionRows.length} mentions (${written.mentions} written)`,
 );
 await sql.end();
+
+// Rankings and title pages are cached for hours: ask the site to refresh them now
+if (process.env.REVALIDATE_SECRET) {
+  const res = await fetch("https://tierbase.io/api/revalidate", {
+    method: "POST",
+    headers: { authorization: `Bearer ${process.env.REVALIDATE_SECRET}` },
+  }).catch((e: Error) => e);
+  console.log(res instanceof Error || !res.ok ? `Site cache not refreshed: ${res instanceof Error ? res.message : res.status}` : "Site cache refreshed");
+}
