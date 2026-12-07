@@ -5,7 +5,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { Geist } from "next/font/google";
 import { cacheLife } from "next/cache";
-import FeedbackBanner, { FeedbackBannerContent, feedbackBannerScript } from "@/components/FeedbackBanner";
+import FeedbackBanner, { FeedbackBannerContent } from "@/components/FeedbackBanner";
 import SiteNav, { SiteNavLinks } from "@/components/SiteNav";
 import { sql } from "@/lib/db";
 import { REPO_URL, SITE_NAME, SITE_URL, SPONSOR_URL } from "@/lib/site";
@@ -49,9 +49,8 @@ const github = (
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={geist.variable} suppressHydrationWarning>
+    <html lang="en" className={geist.variable}>
       <body>
-        <script dangerouslySetInnerHTML={{ __html: feedbackBannerScript }} />
         <Suspense fallback={<FeedbackBannerContent />}>
           <FeedbackBanner />
         </Suspense>

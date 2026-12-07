@@ -55,15 +55,10 @@ main {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
   padding: 8px 16px;
   font-size: 14px;
   text-align: center;
   background: var(--accent);
-}
-
-.feedback-dismissed .feedback-banner {
-  display: none;
 }
 
 .feedback-banner a {
@@ -73,14 +68,6 @@ main {
 
 .feedback-banner a:hover strong {
   text-decoration: underline;
-}
-
-.feedback-banner button {
-  padding: 2px 6px;
-  border: none;
-  background: none;
-  color: #111;
-  opacity: 0.7;
 }
 
 .site-header {
