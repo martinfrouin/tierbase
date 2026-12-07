@@ -3,17 +3,17 @@ import Link from "next/link";
 import ContactForm from "@/components/ContactForm";
 
 export const metadata: Metadata = {
-  title: "Contact",
-  description: "Suggest a missing title, report a bug or send any other message.",
+  title: "Feedback & contact",
+  description: "Share what you loved, suggest an idea or a missing title, or report something wrong.",
 };
 
 export default function ContactPage() {
   return (
     <article className="legal">
-      <h1>Contact</h1>
+      <h1>Feedback &amp; contact</h1>
       <p className="muted">
-        A title is missing, a match is wrong, something is broken? Tell me here. Your email is only used to answer you
-        (see <Link href="/privacy">privacy</Link>).
+        Found something you loved through TierBase, have an idea, or spotted something wrong? Every message is read.
+        Your email is only used to answer you (see <Link href="/privacy">privacy</Link>).
       </p>
       <ContactForm />
     </article>

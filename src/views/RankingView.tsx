@@ -79,7 +79,7 @@ async function RankingList({ universe, searchParams }: { universe: Universe; sea
         <span />
         <span>Title</span>
         <span className="ranking-meta">Mentions</span>
-        <span className="ranking-meta">{config.people[0].toUpperCase() + config.people.slice(1)}</span>
+        <span className="ranking-readers">{config.people[0].toUpperCase() + config.people.slice(1)}</span>
         <span className="count">Score</span>
       </div>
       <ol className="ranking">
@@ -93,7 +93,7 @@ async function RankingList({ universe, searchParams }: { universe: Universe; sea
                 {t.year && universe === "games" && <span className="muted"> ({t.year})</span>}
               </span>
               <span className="ranking-meta muted">{t.mentions}</span>
-              <span className="ranking-meta muted">
+              <span className="ranking-readers muted">
                 {t.medianTier ? (
                   <>
                     <span className="tier-badge" style={{ background: `var(--tier-${t.medianTier.toLowerCase()})` }}>

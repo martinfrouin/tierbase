@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { Geist } from "next/font/google";
 import { cacheLife } from "next/cache";
+import FeedbackBanner, { FeedbackBannerContent, feedbackBannerScript } from "@/components/FeedbackBanner";
 import SiteNav, { SiteNavLinks } from "@/components/SiteNav";
 import { sql } from "@/lib/db";
 import { REPO_URL, SITE_NAME, SITE_URL, SPONSOR_URL } from "@/lib/site";
@@ -48,8 +49,12 @@ const github = (
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={geist.variable}>
+    <html lang="en" className={geist.variable} suppressHydrationWarning>
       <body>
+        <script dangerouslySetInnerHTML={{ __html: feedbackBannerScript }} />
+        <Suspense fallback={<FeedbackBannerContent />}>
+          <FeedbackBanner />
+        </Suspense>
         <header className="site-header">
           <Link href="/" className="brand" aria-label={SITE_NAME}>
             <Image src="/emblem.png" alt="" width={40} height={40} priority />
