@@ -12,6 +12,14 @@ export type RankingParams = { kind?: string; genre?: string; q?: string; page?: 
 
 const PAGE_SIZE = 50;
 
+const pageNumber = (params: RankingParams) => Math.max(1, Math.floor(Number(params.page)) || 1);
+
+// First, last, neighbours and jumps of 10, so no page is hundreds of clicks away from the first one
+function pagerPages(page: number, last: number) {
+  const pages = [1, page - 10, page - 1, page, page + 1, page + 10, last];
+  return [...new Set(pages)].filter((p) => p >= 1 && p <= last).sort((a, b) => a - b);
+}
+
 // "Best manhwa" and "Best roguelites" are the searches people make: each filter gets its own title and canonical URL
 function heading(universe: Universe, filters: TitleFilters) {
   return `Best ${subject(universe, filters, "manhwa, manga & manhua")}`;
@@ -30,12 +38,14 @@ function href(universe: Universe, params: RankingParams) {
 }
 
 export async function rankingMetadata(universe: Universe, searchParams: Promise<RankingParams>): Promise<Metadata> {
-  const filters = parseFilters(universe, await searchParams);
+  const params = await searchParams;
+  const filters = parseFilters(universe, params);
+  const page = pageNumber(params);
   const config = UNIVERSE_CONFIG[universe];
   return {
     title: heading(universe, filters),
     description: `The ${subject(universe, filters, "manhwa, manga and manhua")} Reddit recommends most, refined by TierBase ${config.people}' tier lists. Scores out of 100.`,
-    alternates: { canonical: href(universe, filterParams(filters)) },
+    alternates: { canonical: href(universe, { ...filterParams(filters), page: page > 1 && !params.q ? String(page) : undefined }) },
   };
 }
 
@@ -48,7 +58,7 @@ async function RankingList({ universe, searchParams }: { universe: Universe; sea
   const filter = parseFilters(universe, params);
   const config = UNIVERSE_CONFIG[universe];
   const query = params.q?.trim().slice(0, 80) ?? "";
-  const page = Math.max(1, Number(params.page) || 1);
+  const page = pageNumber(params);
 
   const { titles: visible, total } = await getRankingPage({
     universe,
@@ -58,6 +68,7 @@ async function RankingList({ universe, searchParams }: { universe: Universe; sea
     page,
     pageSize: PAGE_SIZE,
   });
+  const pageHref = (p: number) => href(universe, { ...params, page: p > 1 ? String(p) : undefined });
 
   return (
     <>
@@ -112,12 +123,23 @@ async function RankingList({ universe, searchParams }: { universe: Universe; sea
       </ol>
       {total === 0 && <p className="muted">No title matches.</p>}
 
-      <nav className="pager">
-        {page > 1 && <Link href={href(universe, { ...params, page: String(page - 1) })}>← Previous</Link>}
-        {page * PAGE_SIZE < total && (
-          <Link href={href(universe, { ...params, page: String(page + 1) })}>Next →</Link>
-        )}
-      </nav>
+      {total > PAGE_SIZE && (
+        <nav className="pager" aria-label="Ranking pages">
+          {page > 1 && <Link href={pageHref(page - 1)}>← Previous</Link>}
+          {pagerPages(page, Math.ceil(total / PAGE_SIZE)).map((p) =>
+            p === page ? (
+              <span key={p} aria-current="page">
+                {p}
+              </span>
+            ) : (
+              <Link key={p} href={pageHref(p)}>
+                {p}
+              </Link>
+            ),
+          )}
+          {page * PAGE_SIZE < total && <Link href={pageHref(page + 1)}>Next →</Link>}
+        </nav>
+      )}
     </>
   );
 }

@@ -1,8 +1,11 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 import Cover from "@/components/Cover";
 import { getTopCovers } from "@/lib/data";
 import { UNIVERSE_CONFIG, UNIVERSES, universePath, type Universe } from "@/lib/universes";
+
+export const metadata: Metadata = { alternates: { canonical: "/" } };
 
 const PREVIEW = 6;
 

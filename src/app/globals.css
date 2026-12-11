@@ -706,7 +706,9 @@ a.chip {
 
 .pager {
   display: flex;
-  justify-content: space-between;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 16px;
   margin-top: 24px;
 }
 
