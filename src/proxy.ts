@@ -19,5 +19,10 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!_next/|restore/|favicon|covers/|.*\\.(?:png|jpg|svg|ico|xml|txt)$).*)"],
+  matcher: [
+    {
+      source: "/((?!_next/|restore/|favicon|covers/|.*\\.(?:png|jpg|svg|ico|xml|txt)$).*)",
+      has: [{ type: "cookie", key: "pr_uid" }],
+    },
+  ],
 };
